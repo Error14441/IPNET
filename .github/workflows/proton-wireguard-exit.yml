@@ -48,7 +48,7 @@ jobs:
           sudo chmod 600 "$CONF"
 
           # Validate both default routes before bringing up the tunnel.
-          ALLOWED_IPS="$(awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' "$CONF")"
+          ALLOWED_IPS="$(sudo awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' "$CONF")"
           if ! grep -Fq '0.0.0.0/0' <<< "$ALLOWED_IPS" || ! grep -Fq '::/0' <<< "$ALLOWED_IPS"; then
             echo "::error::The Proton profile must route both IPv4 and IPv6 default traffic through the tunnel."
             exit 1
@@ -56,7 +56,7 @@ jobs:
 
           # Avoid wg-quick's resolvconf integration; the runner manages DNS.
           # DNS requests still follow the default routes through the VPN.
-          sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' "$CONF"
+          sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' "$CONF"
 
           # Do not print the private WireGuard configuration or keys.
           sudo wg-quick up wg0
