@@ -16,10 +16,10 @@ import base64
 import select
 import time
 
-SEVER = "0.0.0.0"
+SEVER = os.environ.get("BIND_ADDR", "0.0.0.0")
 PRICHAL = int(os.environ.get("PORT", "8080"))
 KLICHKA_MEDVEDYA = os.environ.get("PROXY_USER", os.environ.get("KLICHKA_MEDVEDYA", os.environ.get("PROXY_USERNAME", "x5coder")))
-SEKRET_TAYGI = os.environ.get("PROXY_PASS", os.environ.get("SEKRET_TAYGI", os.environ.get("PROXY_PASSWORD", "X5_Usa_2026_Secure!")))
+SEKRET_TAYGI = os.environ.get("PROXY_PASS", os.environ.get("SEKRET_TAYGI", os.environ.get("PROXY_PASSWORD", "")))
 
 # Allow disabling auth if explicitly set
 BEZ_PROVERKI = os.environ.get("DISABLE_AUTH", os.environ.get("BEZ_PROVERKI", "false")).lower() == "true"
