@@ -66,7 +66,7 @@ jobs:
           {
             echo "## IPNET full-path performance diagnostics"
             echo ""
-            echo "- Published Cloudflare host: `$HOST`"
+            echo "- Published Cloudflare host: $HOST"
             echo "- Route tested: Chrome-like HTTPS over VMess → Cloudflare WebSocket/TLS → sing-box → Python HTTP proxy → Internet"
             echo "- Test point: GitHub Actions runner (not the user's Android handset)"
             echo ""
