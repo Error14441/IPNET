@@ -2,13 +2,6 @@ name: IPNET full-path diagnostics (current Android subscription)
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/ipnet-diagnostics.yml"
-      - "severnyy_medved.py"
-      - "matryoshka_dvigatel.json"
-
 permissions:
   contents: read
 
