@@ -131,11 +131,12 @@ jobs:
             echo ""
             echo "### sing-box client log"
             tail -40 /tmp/ipnet-diag.log || true
-          } 2>&1 | tee /tmp/ipnet-results.txt
+          } > /tmp/ipnet-results.txt 2>&1
+          cat /tmp/ipnet-results.txt
           cat /tmp/ipnet-results.txt >> "$GITHUB_STEP_SUMMARY"
           kill "$(cat /tmp/ipnet-diag.pid)" 2>/dev/null || true
 
-          if [ "$successes" -lt 9 ] || [ "$download_rc" -ne 0 ]; then
+          if [ "$successes" -lt 9 ] || [ "${download_rc:-1}" -ne 0 ]; then
             echo "FAIL: only $successes/$total HTTPS probes succeeded; download exit=$download_rc"
             exit 1
           fi
