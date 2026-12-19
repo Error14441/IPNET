@@ -39,7 +39,7 @@ jobs:
           ENDPOINT_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/medvezhiy_sled.txt
         run: |
           set -u
-          HOST="$(curl -fsSL --retry 3 --max-time 20 "$ENDPOINT_URL" | tr -d ' \r\n')"
+          HOST="$(curl -fsSL --retry 3 --max-time 20 -H 'Cache-Control: no-cache' "${ENDPOINT_URL}?cb=$(date +%s)" | tr -d ' \r\n')"
           UUID="$(python3 -c "import json; print(json.load(open('matryoshka_dvigatel.json'))['inbounds'][0]['users'][0]['uuid'])")"
           if [ -z "$HOST" ] || [ -z "$UUID" ]; then
             echo "Missing current Cloudflare host or VMess UUID"; exit 1
