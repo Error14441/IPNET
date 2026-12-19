@@ -1,0 +1,48 @@
+name: VPN provider endpoint preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/vpn-provider-preflight.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vpn-provider-preflight
+  cancel-in-progress: false
+
+jobs:
+  endpoint-preflight:
+    name: Check official provider endpoints (not VPN egress)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: Windscribe
+            host: windscribe.com
+          - provider: PrivadoVPN
+            host: privadovpn.com
+          - provider: hide.me
+            host: hide.me
+    steps:
+      - name: DNS, TLS, and HTTPS reachability
+        env:
+          PROVIDER: ${{ matrix.provider }}
+          HOST: ${{ matrix.host }}
+        run: |
+          set -euo pipefail
+          echo "Provider: $PROVIDER"
+          echo "Target: $HOST"
+          echo "Runner location is GitHub-hosted infrastructure; this does not represent provider VPN egress."
+          echo "DNS:"
+          getent ahosts "$HOST" | head -n 4
+          echo "TLS/HTTPS:"
+          curl --silent --show-error --location --max-time 20 \
+            --output /dev/null \
+            --write-out 'HTTP=%{http_code} TLS_VERIFY=%{ssl_verify_result} DNS=%{time_namelookup}s CONNECT=%{time_connect}s TLS=%{time_appconnect}s TOTAL=%{time_total}s\n' \
+            "https://$HOST/"
