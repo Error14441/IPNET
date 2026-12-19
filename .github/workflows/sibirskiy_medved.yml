@@ -230,19 +230,37 @@ jobs:
             echo "README subscription URL set to: $VOLK_SUB"
             echo "### README subscription: $VOLK_SUB" >> $GITHUB_STEP_SUMMARY
           }
-          echo "Starting cloudflared quick tunnel to vmess-ws ..."
-          rm -f /tmp/cf.log
-          cloudflared tunnel --url http://localhost:10086 > /tmp/cf.log 2>&1 &
-          echo $! > /tmp/cf.pid
+          echo "Starting cloudflared quick tunnel to vmess-ws (up to 3 bounded attempts)..."
           CF_HOST=""
-          for _w in $(seq 1 12); do
-            sleep 10
-            CF_HOST=$(grep -oE "https://[a-z0-9-]+\.trycloudflare\.com" /tmp/cf.log 2>/dev/null | head -1 | sed 's|https://||')
+          for _attempt in 1 2 3; do
+            rm -f /tmp/cf.log
+            cloudflared tunnel --url http://localhost:10086 --no-autoupdate > /tmp/cf.log 2>&1 &
+            echo $! > /tmp/cf.pid
+            _pid="$(cat /tmp/cf.pid)"
+            for _w in $(seq 1 9); do
+              sleep 5
+              CF_HOST="$(grep -oE 'https://[a-z0-9-]+\.trycloudflare\.com' /tmp/cf.log 2>/dev/null | head -1 | sed 's|https://||' || true)"
+              if [ -n "$CF_HOST" ]; then break; fi
+              if ! kill -0 "$_pid" 2>/dev/null; then
+                echo "cloudflared exited during attempt $_attempt:"
+                cat /tmp/cf.log
+                break
+              fi
+              echo "Quick Tunnel URL pending ($_attempt/3, check $_w/9)..."
+            done
             if [ -n "$CF_HOST" ]; then break; fi
-            echo "tunnel URL not yet published ($_w/12) - waiting ..."
+            kill "$_pid" 2>/dev/null || true
+            wait "$_pid" 2>/dev/null || true
+            if [ "$_attempt" -lt 3 ]; then
+              echo "Quick Tunnel request failed or timed out; retrying in 5 seconds..."
+              sleep 5
+            fi
           done
           cat /tmp/cf.log
-          if [ -z "$CF_HOST" ]; then echo "FATAL: cloudflared gave no URL"; exit 1; fi
+          if [ -z "$CF_HOST" ]; then
+            echo "::error::Cloudflare Quick Tunnel API did not return a hostname after 3 attempts. Proton and sing-box were already verified; tunnel publication is unavailable."
+            exit 1
+          fi
           echo "$CF_HOST" > medvezhiy_sled.txt
           printf '%s' "$CF_HOST" > /tmp/ipnet-candidate-host
           echo "CANDIDATE TUNNEL (not yet published): $CF_HOST"
