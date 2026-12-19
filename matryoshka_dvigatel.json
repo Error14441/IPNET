@@ -23,11 +23,17 @@
   ],
   "outbounds": [
     {
+      "type": "http",
+      "tag": "python-proxy",
+      "server": "127.0.0.1",
+      "server_port": 8080
+    },
+    {
       "type": "direct",
-      "tag": "direct-out"
+      "tag": "direct-fallback"
     }
   ],
   "route": {
-    "final": "direct-out"
+    "final": "python-proxy"
   }
 }
