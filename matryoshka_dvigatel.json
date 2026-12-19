@@ -1,0 +1,36 @@
+{
+  "log": {
+    "level": "info"
+  },
+  "inbounds": [
+    {
+      "type": "vmess",
+      "tag": "vmess-in",
+      "listen": "127.0.0.1",
+      "listen_port": 10086,
+      "users": [
+        {
+          "name": "IPNET",
+          "uuid": "d7e0c53a-8f41-4f7b-9a23-6c2e8b51d904",
+          "alterId": 0
+        }
+      ],
+      "transport": {
+        "type": "ws",
+        "path": "/taiga"
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "http",
+      "tag": "local-http",
+      "server": "127.0.0.1",
+      "server_port": 8080,
+      "network": "tcp"
+    }
+  ],
+  "route": {
+    "final": "local-http"
+  }
+}
