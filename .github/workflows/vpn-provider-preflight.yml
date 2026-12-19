@@ -6,6 +6,8 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/vpn-provider-preflight.yml"
+  schedule:
+    - cron: '0 3 * * 1'
 
 permissions:
   contents: read
@@ -41,6 +43,11 @@ jobs:
           echo "Runner location is GitHub-hosted infrastructure; this does not represent provider VPN egress."
           echo "DNS:"
           getent ahosts "$HOST" | head -n 4
+          echo "DNS A/AAAA records:"
+          (dig +short A "$HOST" || true)
+          (dig +short AAAA "$HOST" || true)
+          echo "TLS certificate dates:"
+          timeout 15 openssl s_client -servername "$HOST" -connect "$HOST:443" </dev/null 2>/dev/null | openssl x509 -noout -dates || true
           echo "TLS/HTTPS:"
           curl --silent --show-error --location --max-time 20 \
             --output /dev/null \
