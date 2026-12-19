@@ -123,6 +123,24 @@ No admin rights. No paid servers. Self-healing.</p>
 
 <br>
 
+<h2 id="proton-vpn-free">Optional VPN client: Proton VPN Free</h2>
+
+IPNET can be used alongside the official Proton VPN app as a separate VPN option. This is a user-operated option; IPNET does not control Proton VPN, select its servers, or run its client.
+
+1. Install Proton VPN only from the [official Proton download page](https://protonvpn.com/download).
+2. Create/sign in to a Proton account and choose the **Free** plan.
+3. In the app, connect to **United States** if that location is currently offered by the Free plan. Free-plan server selection and availability are controlled by Proton and may change.
+4. While connected, open [ipinfo.io](https://ipinfo.io/) to view the public exit IP, country, and ASN.
+
+**Important limitations**
+
+- Proton VPN Free does not promise a residential/home-ISP exit IP. The exit may be identified as VPN or hosting infrastructure by third-party services.
+- Do not use this option to evade a website's VPN/proxy controls or fraud-prevention rules. Follow the website's access policy.
+- GitHub Actions checks in this repository run from GitHub-hosted infrastructure. They test that runner's DNS/TLS/HTTP connectivity only; they do not connect through Proton VPN and do not measure the user's tunnel.
+- Never share Proton credentials, account tokens, browsing history, or screenshots containing personal information. An exit IP is sensitive; share it only if necessary and privately.
+
+See [the Proton VPN Free guide](docs/PROTON-VPN-FREE.md) for details and the CI scope.
+
 <h2 align="center">✅ Check it works</h2>
 
 <div align="center">
