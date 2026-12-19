@@ -23,7 +23,7 @@ jobs:
       - name: Install WireGuard and tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y wireguard-tools curl jq
+          sudo apt-get install -y wireguard-tools openresolv curl jq
 
       - name: Establish Proton tunnel and verify exit
         env:
@@ -43,6 +43,10 @@ jobs:
           printf '%s\n' "$PROTON_WG_CONFIG" > "$CONF"
           unset PROTON_WG_CONFIG
           chmod 600 "$CONF"
+          if ! grep -Eq '^AllowedIPs[[:space:]]*=[[:space:]]*([^#]*0\\.0\\.0\\.0/0|[^#]*::/0)' "$CONF"; then
+            echo "::error::The Proton WireGuard profile does not route all IPv4/IPv6 traffic. Refusing to report it as a full exit tunnel."
+            exit 1
+          fi
 
           # Do not print the private WireGuard configuration or keys.
           sudo wg-quick up "$CONF"
