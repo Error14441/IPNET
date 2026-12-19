@@ -29,7 +29,9 @@ concurrency:
 
 jobs:
   watch:
-    if: github.repository != 'X5Coder/IPNET'
+    # A cancelled generation means a newer run is taking over; do not
+    # dispatch another one or create an endless cancellation/restart loop.
+    if: github.repository != 'X5Coder/IPNET' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
