@@ -1,0 +1,79 @@
+name: Proton VPN Free endpoint preflight
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/protonvpn-free-preflight.yml"
+      - "docs/PROTON-VPN-FREE.md"
+  schedule:
+    - cron: "15 4 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: protonvpn-free-preflight
+  cancel-in-progress: false
+
+jobs:
+  proton-public-endpoint:
+    name: Check Proton public website (not VPN egress)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: DNS, TLS, HTTPS, and IP-family reachability
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          HOST="protonvpn.com"
+          echo "Target: https://$HOST/"
+          echo "Network context: GitHub-hosted runner; Proton VPN tunnel is NOT active or tested."
+
+          DNS_A="$(getent ahostsv4 "$HOST" | awk '{print $1}' | sort -u | head -n 5 | paste -sd, - || true)"
+          DNS_AAAA="$(getent ahostsv6 "$HOST" | awk '{print $1}' | sort -u | head -n 5 | paste -sd, - || true)"
+
+          V4_STATUS="$(curl -4 -sS -L --max-time 20 -o /dev/null -w '%{http_code}' "https://$HOST/" || true)"
+          V6_STATUS="$(curl -6 -sS -L --max-time 20 -o /dev/null -w '%{http_code}' "https://$HOST/" || true)"
+          TLS_VERIFY="$(curl -4 -sS -L --max-time 20 -o /dev/null -w '%{ssl_verify_result}' "https://$HOST/" || true)"
+
+          python3 - <<'PY'
+          import json, os
+          from datetime import datetime, timezone
+          report = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "measurement_context": "github_runner",
+            "target_host": "protonvpn.com",
+            "dns_ipv4": os.environ.get("DNS_A", ""),
+            "dns_ipv6": os.environ.get("DNS_AAAA", ""),
+            "https_ipv4_status": os.environ.get("V4_STATUS", ""),
+            "https_ipv6_status": os.environ.get("V6_STATUS", ""),
+            "tls_verify_result_ipv4": os.environ.get("TLS_VERIFY", ""),
+            "vpn_provider": None,
+            "vpn_connected_confirmed": False,
+            "vpn_tunnel_tested": False,
+            "public_exit_ip_collected": False,
+            "disclaimer": "All observations belong to the GitHub-hosted runner, not a Proton VPN exit."
+          }
+          with open("reports/proton-endpoint-preflight.json", "w") as f:
+            json.dump(report, f, indent=2)
+            f.write("\\n")
+          print(json.dumps(report, indent=2))
+          PY
+        env:
+          DNS_A: ${{ '' }}
+          DNS_AAAA: ${{ '' }}
+          V4_STATUS: ${{ '' }}
+          V6_STATUS: ${{ '' }}
+          TLS_VERIFY: ${{ '' }}
+
+      - name: Upload preflight report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proton-public-endpoint-preflight
+          path: reports/proton-endpoint-preflight.json
+          if-no-files-found: warn
+          retention-days: 14
