@@ -32,7 +32,7 @@ jobs:
         run: |
           date +%s > /tmp/job_start   # job-elapsed clock for handover dispatch
           echo "Starting proxy on 0.0.0.0:8080 ..."
-          PORT=8080 PROXY_USER=taezhnyyvolk PROXY_PASS='Volk_Taiga_2026_Krepkiy!' python3 severnyy_medved.py > /tmp/proxy.log 2>&1 &
+          PORT=8080 BIND_ADDR=127.0.0.1 DISABLE_AUTH=true python3 severnyy_medved.py > /tmp/proxy.log 2>&1 &
           echo $! > /tmp/proxy.pid
           sleep 3
           cat /tmp/proxy.log
@@ -47,6 +47,8 @@ jobs:
           tar xz -f /tmp/sb.tgz -C /tmp
           cp /tmp/sing-box-*/sing-box /tmp/sing-box && chmod +x /tmp/sing-box
           /tmp/sing-box version
+          test -s matryoshka_dvigatel.json || { echo "FATAL: matryoshka_dvigatel.json missing or empty"; exit 1; }
+          /tmp/sing-box check -c matryoshka_dvigatel.json
           echo "Starting vmess-ws server on 127.0.0.1:10086 ..."
           /tmp/sing-box run -c matryoshka_dvigatel.json > /tmp/ss.log 2>&1 &
           echo $! > /tmp/ss.pid
@@ -54,7 +56,7 @@ jobs:
           cat /tmp/ss.log
           ss -tlnp | grep -E "10086|8080" || netstat -tlnp | grep -E "10086|8080" || true
           # GATE: the vmess inbound must be up (cloudflared dials it).
-          if grep -q "vmess" /tmp/ss.log && (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q ":10086"; then
+          if (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q ":10086"; then
             echo "vmess-ws listen OK (127.0.0.1:10086)"
           else
             echo "FATAL: vmess inbound did NOT start"
@@ -62,7 +64,7 @@ jobs:
             exit 1
           fi
           echo "--- local egress IP (should be US) ---"
-          curl -s --max-time 15 -x 'http://taezhnyyvolk:Volk_Taiga_2026_Krepkiy!@127.0.0.1:8080' http://httpbin.org/ip || echo "LOCAL HTTP FAIL"
+          curl -s --max-time 15 -x 'http://127.0.0.1:8080' http://httpbin.org/ip || echo "LOCAL HTTP FAIL"
           echo ""
 
       - name: Install cloudflared
