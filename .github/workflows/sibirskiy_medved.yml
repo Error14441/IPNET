@@ -1,10 +1,8 @@
 name: Sibirskiy Medved (dozor taygi)
 
-# Only one tunnel publisher may run at a time. New commits replace stale
-# generations so concurrent git pull/rebase operations cannot corrupt endpoint files.
-concurrency:
-  group: ipnet-tunnel-${{ github.ref }}
-  cancel-in-progress: true
+# Generational handover is intentionally overlapping: the old tunnel must
+# remain alive until the replacement has passed its end-to-end VMess check.
+# The new generation retires predecessors inside the monitor step afterwards.
 
 on:
   workflow_dispatch:
@@ -40,17 +38,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Retire stale tunnel generations
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "Cancelling older in-progress generations before publishing..."
-          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow sibirskiy_medved.yml --status in_progress --limit 20 --json databaseId -q '.[].databaseId'); do
-            if [ "$run_id" != "$GITHUB_RUN_ID" ]; then
-              echo "Cancelling stale run $run_id"
-              gh run cancel "$run_id" --repo "$GITHUB_REPOSITORY" || true
-            fi
-          done
+      # Keep the previous generation alive until this generation verifies
+      # VMess traffic and publishes its replacement Cloudflare hostname.
 
       - name: Initialize runner clock
         run: |
