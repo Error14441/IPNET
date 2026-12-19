@@ -46,16 +46,10 @@ jobs:
             fi
           done
 
-      - name: Start local HTTP proxy (self-test + manual use inside runner)
+      - name: Initialize runner clock
         run: |
-          date +%s > /tmp/job_start   # job-elapsed clock for handover dispatch
-          echo "Starting proxy on 0.0.0.0:8080 ..."
-          PORT=8080 BIND_ADDR=127.0.0.1 DISABLE_AUTH=true python3 severnyy_medved.py > /tmp/proxy.log 2>&1 &
-          echo $! > /tmp/proxy.pid
-          sleep 3
-          cat /tmp/proxy.log
-          curl -s http://127.0.0.1:8080/health | head -3
-          echo "Proxy ready (local only - public ingress is cloudflared)"
+          date +%s > /tmp/job_start
+          echo "sing-box will route client traffic directly to the runner's internet egress."
 
       - name: Start sing-box (VMess + WebSocket, the ONLY public leg)
         run: |
@@ -72,7 +66,7 @@ jobs:
           echo $! > /tmp/ss.pid
           sleep 3
           cat /tmp/ss.log
-          ss -tlnp | grep -E "10086|8080" || netstat -tlnp | grep -E "10086|8080" || true
+          ss -tlnp | grep "10086" || netstat -tlnp | grep "10086" || true
           # GATE: the vmess inbound must be up (cloudflared dials it).
           if (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q ":10086"; then
             echo "vmess-ws listen OK (127.0.0.1:10086)"
@@ -81,8 +75,8 @@ jobs:
             cat /tmp/ss.log || true
             exit 1
           fi
-          echo "--- local egress IP (should be US) ---"
-          curl -s --max-time 15 -x 'http://127.0.0.1:8080' http://httpbin.org/ip || echo "LOCAL HTTP FAIL"
+          echo "--- runner direct egress IP (diagnostic only) ---"
+          curl -s --max-time 15 https://api.ipify.org || echo "DIRECT EGRESS CHECK FAILED"
           echo ""
 
       - name: Install cloudflared
