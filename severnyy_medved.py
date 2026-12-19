@@ -99,62 +99,102 @@ def otbit_volka(client):
         pass
 
 def tochit_kogti(sock):
+    """Keep low-latency TCP behavior but leave buffers to Linux autotuning."""
     try:
         sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RAZMER_SHKURY)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, RAZMER_SHKURY)
-    except:
+    except OSError:
         pass
 
 def taezhnyy_perekhod(client, remote):
-    """Single-thread select-based volchiy_perekhod - stable over high-latency tunnels (tunnel).
+    """Non-blocking, back-pressure-aware full-duplex TCP relay.
 
-    Why: the old 2-thread volchiy_perekhod with join() hangs when one direction stays
-    idle-open (TLS keep-alive) while tunnel buffers the other direction.
-    select() forwards whichever side has data and closes on clean EOF.
+    Preserve kernel TCP receive/send buffer autotuning. Queue partial writes
+    instead of switching sockets to blocking mode and calling sendall().
     """
     tochit_kogti(client)
     tochit_kogti(remote)
-    for s in (client, remote):
-        try:
-            s.setblocking(False)
-        except:
-            pass
-    socks = [client, remote]
+    sockets = (client, remote)
     peer = {client: remote, remote: client}
+    queues = {client: bytearray(), remote: bytearray()}
+    read_open = {client, remote}
+    write_shutdown = set()
+    max_queue = 2 * 1024 * 1024
     idle = 0
-    # 180s idle max (TLS sessions), 0.5s select slice
-    while idle < 360:
+
+    for sock in sockets:
         try:
-            r, _, _ = select.select(socks, [], [], 1.0)
-        except:
+            sock.setblocking(False)
+        except OSError:
+            return
+
+    while True:
+        if not read_open and not queues[client] and not queues[remote]:
             break
-        if not r:
+
+        readable = [
+            src for src in read_open
+            if len(queues[peer[src]]) < max_queue
+        ]
+        writable = [dst for dst in sockets if queues[dst]]
+
+        try:
+            ready_r, ready_w, _ = select.select(readable, writable, [], 1.0)
+        except (OSError, ValueError):
+            break
+
+        if not ready_r and not ready_w:
             idle += 1
+            if idle >= 360:
+                break
             continue
         idle = 0
-        for src in r:
+
+        for src in ready_r:
             dst = peer[src]
-            try:
-                data = src.recv(RAZMER_SHKURY)
-            except BlockingIOError:
+            room = max_queue - len(queues[dst])
+            if room <= 0:
                 continue
-            except:
-                return
-            if not data:
-                return
             try:
-                # blocking send with timeout via setblocking dance
-                dst.setblocking(True)
-                try:
-                    dst.settimeout(30)
-                except:
-                    pass
-                dst.sendall(data)
-                dst.setblocking(False)
-            except:
+                data = src.recv(min(RAZMER_SHKURY, room))
+            except (BlockingIOError, InterruptedError):
+                continue
+            except OSError:
+                read_open.discard(src)
+                continue
+
+            if data:
+                queues[dst].extend(data)
+            else:
+                read_open.discard(src)
+                if not queues[dst] and dst not in write_shutdown:
+                    try:
+                        dst.shutdown(socket.SHUT_WR)
+                    except OSError:
+                        pass
+                    write_shutdown.add(dst)
+
+        for dst in ready_w:
+            pending = queues[dst]
+            if not pending:
+                continue
+            try:
+                sent = dst.send(pending)
+            except (BlockingIOError, InterruptedError):
+                continue
+            except OSError:
                 return
+            if sent <= 0:
+                return
+            del pending[:sent]
+
+            src = peer[dst]
+            if src not in read_open and not pending and dst not in write_shutdown:
+                try:
+                    dst.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+                write_shutdown.add(dst)
 
 def volchiy_perekhod(src, dst):
     """Blocking bidirectional volchiy_perekhod via select - stable for TLS/CONNECT over tunnel."""
