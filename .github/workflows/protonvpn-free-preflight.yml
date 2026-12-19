@@ -33,7 +33,7 @@ jobs:
           echo "Network context: GitHub-hosted runner; Proton VPN tunnel is NOT active or tested."
 
           DNS_A="$(getent ahostsv4 "$HOST" | awk '{print $1}' | sort -u | head -n 5 | paste -sd, - || true)"
-          DNS_AAAA="$(getent ahostsv6 "$HOST" | awk '{print $1}' | sort -u | head -n 5 | paste -sd, - || true)"
+          DNS_AAAA="$(python3 -c 'import socket,sys; print(",".join(sorted({x[4][0] for x in socket.getaddrinfo(sys.argv[1],443,socket.AF_INET6,socket.SOCK_STREAM) if not x[4][0].startswith("::ffff:")})))' "$HOST" 2>/dev/null || true)"
           V4_STATUS="$(curl -4 -sS -L --max-time 20 -o /dev/null -w '%{http_code}' "https://$HOST/" || true)"
           V6_STATUS="$(curl -6 -sS -L --max-time 20 -o /dev/null -w '%{http_code}' "https://$HOST/" || true)"
           TLS_VERIFY="$(curl -4 -sS -L --max-time 20 -o /dev/null -w '%{ssl_verify_result}' "https://$HOST/" || true)"
