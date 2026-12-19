@@ -53,7 +53,7 @@ jobs:
           command -v curl >/dev/null || { echo "::error::curl is missing"; exit 1; }
           command -v jq >/dev/null || { echo "::error::jq is missing"; exit 1; }
           if ! command -v wg >/dev/null 2>&1; then
-            sudo apt-get install -y --no-install-recommends wireguard-tools
+            timeout 15s sudo apt-get install -y --no-install-recommends wireguard-tools
           fi
           sudo install -d -m 700 /etc/wireguard
           printf '%s\n' "$PROTON_WG_CONFIG" | sudo tee /etc/wireguard/wg0.conf >/dev/null
@@ -65,10 +65,10 @@ jobs:
             exit 1
           fi
           sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' /etc/wireguard/wg0.conf
-          sudo wg-quick up wg0
+          timeout 10s sudo wg-quick up wg0
           echo "Proton interface is up; waiting for a real WireGuard handshake..."
           HANDSHAKE_OK=0
-          for attempt in $(seq 1 15); do
+          for attempt in $(seq 1 5); do
             if sudo wg show wg0 latest-handshakes | awk '$2 > 0 { found=1 } END { exit !found }'; then
               HANDSHAKE_OK=1
               break
@@ -84,15 +84,15 @@ jobs:
           sudo wg show wg0
           echo "WireGuard handshake confirmed; checking public US egress with bounded retries..."
           IP_JSON=""
-          for attempt in $(seq 1 5); do
-            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 12 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
+          for attempt in $(seq 1 2); do
+            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 3 --max-time 8 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
               && printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null; then
               break
             fi
-            echo "Public egress probe failed ($attempt/5):"
+            echo "Public egress probe failed ($attempt/2):"
             cat /tmp/proton-egress-curl.err || true
             IP_JSON=""
-            sleep 3
+            sleep 1
           done
           if [ -z "$IP_JSON" ]; then
             echo "::error::WireGuard handshake succeeded, but public HTTPS egress could not be verified after retries."
