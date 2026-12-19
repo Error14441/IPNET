@@ -34,6 +34,18 @@
     }
   ],
   "route": {
-    "final": "python-proxy"
+    "final": "python-proxy",
+    "rules": [
+      {
+        "network": [
+          "udp"
+        ],
+        "port": [
+          443
+        ],
+        "action": "reject",
+        "method": "default"
+      }
+    ]
   }
 }
