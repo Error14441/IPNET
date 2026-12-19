@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/mouhammdeaddou/IPNET/blob/main/schemas/ip-report.schema.json",
+  "title": "IPNET IP observation report",
+  "description": "Minimal network observation. A GitHub runner observation must never be represented as a Proton VPN tunnel observation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "timestamp",
+    "measurement_context",
+    "observed_ip",
+    "ip_version",
+    "sources"
+  ],
+  "properties": {
+    "timestamp": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "measurement_context": {
+      "type": "string",
+      "enum": [
+        "github_runner",
+        "user_reported_vpn_session"
+      ]
+    },
+    "observed_ip": {
+      "type": "string",
+      "format": "ip"
+    },
+    "ip_version": {
+      "type": "integer",
+      "enum": [
+        4,
+        6
+      ]
+    },
+    "country": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Z]{2}$"
+    },
+    "asn": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1
+    },
+    "asn_name": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 200
+    },
+    "network_classification": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "residential_isp",
+        "mobile_isp",
+        "hosting",
+        "vpn",
+        "proxy",
+        "tor",
+        "unknown",
+        null
+      ]
+    },
+    "reputation_flags": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "maxLength": 80
+      },
+      "uniqueItems": true
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "maxLength": 100
+      },
+      "uniqueItems": true
+    },
+    "vpn_provider": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "const": "Proton VPN"
+    },
+    "vpn_connected_confirmed": {
+      "type": "boolean"
+    },
+    "notes": {
+      "type": "string",
+      "maxLength": 500
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "measurement_context": {
+            "const": "github_runner"
+          }
+        },
+        "required": [
+          "measurement_context"
+        ]
+      },
+      "then": {
+        "properties": {
+          "vpn_connected_confirmed": {
+            "const": false
+          },
+          "vpn_provider": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "measurement_context": {
+            "const": "user_reported_vpn_session"
+          }
+        },
+        "required": [
+          "measurement_context"
+        ]
+      },
+      "then": {
+        "properties": {
+          "vpn_provider": {
+            "const": "Proton VPN"
+          },
+          "vpn_connected_confirmed": {
+            "const": true
+          }
+        }
+      }
+    }
+  ]
+}
