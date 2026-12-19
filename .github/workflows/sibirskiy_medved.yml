@@ -49,7 +49,23 @@ jobs:
       - name: Initialize runner clock
         run: |
           date +%s > /tmp/job_start
-          echo "sing-box will route client traffic directly to the runner's internet egress."
+          echo "Preserving the full chain: VMess -> Cloudflare -> sing-box -> local Python HTTP proxy -> internet."
+
+      - name: Start and verify Python HTTP proxy layer
+        run: |
+          test -s severnyy_medved.py || { echo "FATAL: severnyy_medved.py missing"; exit 1; }
+          BIND_ADDR=127.0.0.1 PORT=8080 DISABLE_AUTH=true python3 -u severnyy_medved.py > /tmp/medved-proxy.log 2>&1 &
+          echo $! > /tmp/medved-proxy.pid
+          for n in $(seq 1 15); do
+            if curl -fsS --max-time 4 http://127.0.0.1:8080/health >/tmp/proxy-health.txt 2>/dev/null; then
+              echo "Python proxy health endpoint OK"; break
+            fi
+            sleep 1
+          done
+          kill -0 "$(cat /tmp/medved-proxy.pid)" || { cat /tmp/medved-proxy.log; exit 1; }
+          echo "--- HTTP CONNECT proxy egress test ---"
+          curl -fsS --proxy http://127.0.0.1:8080 --connect-timeout 8 --max-time 20 https://api.ipify.org
+          echo ""
 
       - name: Start sing-box (VMess + WebSocket, the ONLY public leg)
         run: |
@@ -75,8 +91,8 @@ jobs:
             cat /tmp/ss.log || true
             exit 1
           fi
-          echo "--- runner direct egress IP (diagnostic only) ---"
-          curl -s --max-time 15 https://api.ipify.org || echo "DIRECT EGRESS CHECK FAILED"
+          echo "--- runner egress through Python HTTP proxy ---"
+          curl -fsS --proxy http://127.0.0.1:8080 --connect-timeout 8 --max-time 20 https://api.ipify.org || { echo "PROXY EGRESS CHECK FAILED"; cat /tmp/medved-proxy.log; exit 1; }
           echo ""
 
       - name: Install cloudflared
@@ -323,7 +339,7 @@ jobs:
             # Proxy traffic itself is untouched (zero user impact).
             if [ $((i % 4)) -eq 1 ]; then echo "CLOUDFLARE: ${CF_HOST:-none}"; fi
             _pids=""
-            for svc in "ss:/tmp/ss.pid" "cf:/tmp/cf.pid"; do
+            for svc in "ss:/tmp/ss.pid" "cf:/tmp/cf.pid" "http-proxy:/tmp/medved-proxy.pid"; do
               name=$(echo $svc | cut -d: -f1); pidf=$(echo $svc | cut -d: -f2)
               if kill -0 $(cat $pidf) 2>/dev/null; then _pids="$_pids $name=ok"; else _pids="$_pids $name=DEAD"; _trouble=1; fi
             done
@@ -360,6 +376,7 @@ jobs:
             if [ "$_trouble" -eq 1 ]; then
               _trouble=0
               echo "--- ss.log tail ---"; tail -5 /tmp/ss.log || true
+              echo "--- Python proxy log tail ---"; tail -10 /tmp/medved-proxy.log || true
               echo "--- cf.log tail ---"; tail -10 /tmp/cf.log || true
               echo "--- sb-dozitor.log tail ---"; tail -5 /tmp/sb-dozitor.log || true
             fi
