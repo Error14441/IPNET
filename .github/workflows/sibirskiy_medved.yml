@@ -8,6 +8,12 @@ concurrency:
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/sibirskiy_medved.yml"
+      - "matryoshka_dvigatel.json"
+      - "severnyy_medved.py"
 
 permissions:
   contents: write
