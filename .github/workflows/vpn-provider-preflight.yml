@@ -49,7 +49,11 @@ jobs:
           echo "TLS certificate dates:"
           timeout 15 openssl s_client -servername "$HOST" -connect "$HOST:443" </dev/null 2>/dev/null | openssl x509 -noout -dates || true
           echo "TLS/HTTPS:"
-          curl --silent --show-error --location --max-time 20 \
-            --output /dev/null \
-            --write-out 'HTTP=%{http_code} TLS_VERIFY=%{ssl_verify_result} DNS=%{time_namelookup}s CONNECT=%{time_connect}s TLS=%{time_appconnect}s TOTAL=%{time_total}s\n' \
-            "https://$HOST/"
+          for attempt in 1 2 3 4 5; do
+            echo "Stability attempt: $attempt/5"
+            curl --silent --show-error --location --max-time 20 \
+              --output /dev/null \
+              --write-out 'HTTP=%{http_code} TLS_VERIFY=%{ssl_verify_result} DNS=%{time_namelookup}s CONNECT=%{time_connect}s TLS=%{time_appconnect}s TOTAL=%{time_total}s\\n' \
+              "https://$HOST/"
+            sleep 3
+          done
