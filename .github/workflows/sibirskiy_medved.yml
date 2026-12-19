@@ -159,19 +159,9 @@ jobs:
           cat /tmp/cf.log
           if [ -z "$CF_HOST" ]; then echo "FATAL: cloudflared gave no URL"; exit 1; fi
           echo "$CF_HOST" > medvezhiy_sled.txt
-          echo "TUNNEL: $CF_HOST"
-          _m1
-          _u2
-          git config user.name "medved-bot"
-          git config user.email "bot@taiga.volk"
-          git pull --rebase --autostash || true
-          # Bury the dead transports: remove their endpoint files + mesh key.
-          git rm --quiet bore_url.txt ss_url.txt ss_ygg_url.txt proxy_urls.txt 2>/dev/null || true
-          git rm -r --quiet ygg-node 2>/dev/null || true
-          git add medvezhiy_sled.txt volchiy_sled.txt zayachiy_sled.txt README.md || true
-          git commit -m "publish cloudflared $CF_HOST" || true
-          _push || true
-          echo "### CLOUDFLARE: $CF_HOST" >> $GITHUB_STEP_SUMMARY
+          printf '%s' "$CF_HOST" > /tmp/ipnet-candidate-host
+          echo "CANDIDATE TUNNEL (not yet published): $CF_HOST"
+          echo "Previous public endpoint remains published while the candidate is tested."
 
       - name: Taezhnaya proverka (sled volka)
         run: |
@@ -211,6 +201,78 @@ jobs:
           curl -V | head -2
           pkill -f sb-sled.json 2>/dev/null || true
           echo "ALL LOOPBACK TESTS OK"
+
+      - name: Publish only after candidate tunnel passes end-to-end tests
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CF_HOST="$(cat /tmp/ipnet-candidate-host | tr -d ' \r\n')"
+          UUID="$(python3 -c "import json;print(json.load(open('matryoshka_dvigatel.json'))['inbounds'][0]['users'][0]['uuid'])")"
+          [ -n "$CF_HOST" ] && [ -n "$UUID" ]
+          git config user.name "medved-bot"
+          git config user.email "bot@taiga.volk"
+
+          write_endpoint_files() {
+            printf '%s' "$CF_HOST" > medvezhiy_sled.txt
+            CF_HOST="$CF_HOST" UUID="$UUID" python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          host=os.environ["CF_HOST"]
+          uid=os.environ["UUID"]
+          vmess={"v":"2","ps":"VOLK-TAYGA","add":host,"port":"443","id":uid,"aid":"0","net":"ws","type":"none","host":host,"path":"/taiga","tls":"tls"}
+          link="vmess://"+base64.b64encode(json.dumps(vmess,separators=(",",":")).encode()).decode()
+          Path("volchiy_sled.txt").write_text(link,encoding="ascii")
+          Path("zayachiy_sled.txt").write_text(base64.b64encode(link.encode()).decode("ascii"),encoding="ascii")
+          PY
+            VOLK_SUB="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/zayachiy_sled.txt"
+            python3 - "$VOLK_SUB" <<'PY'
+          import pathlib, sys
+          p=pathlib.Path("README.md")
+          s=p.read_text(encoding="utf-8")
+          s=s.replace("{{SUBSCRIPTION_URL}}",sys.argv[1])
+          p.write_text(s,encoding="utf-8")
+          PY
+          }
+
+          published=0
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            write_endpoint_files
+            git rm --quiet bore_url.txt ss_url.txt ss_ygg_url.txt proxy_urls.txt 2>/dev/null || true
+            git rm -r --quiet ygg-node 2>/dev/null || true
+            git add medvezhiy_sled.txt volchiy_sled.txt zayachiy_sled.txt README.md
+            if git diff --cached --quiet; then
+              echo "Candidate endpoint already matches published files."
+              published=1
+              break
+            fi
+            git commit -m "publish verified cloudflared $CF_HOST"
+            if git push origin HEAD:main; then
+              published=1
+              break
+            fi
+            echo "Publish attempt $attempt failed; rebasing against latest main."
+          done
+          [ "$published" = "1" ] || { echo "FATAL: verified tunnel could not be published"; exit 1; }
+
+          echo "Published candidate endpoint: $CF_HOST"
+          RAW_HOST="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/medvezhiy_sled.txt"
+          RAW_SUB="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/zayachiy_sled.txt"
+          ok=0
+          for attempt in $(seq 1 10); do
+            got_host="$(curl -fsSL -H 'Cache-Control: no-cache' "${RAW_HOST}?cb=$(date +%s%N)" | tr -d ' \r\n' || true)"
+            got_sub="$(curl -fsSL -H 'Cache-Control: no-cache' "${RAW_SUB}?cb=$(date +%s%N)" || true)"
+            if [ "$got_host" = "$CF_HOST" ] && printf '%s' "$got_sub" | python3 -c 'import sys,base64,json; x=base64.b64decode(sys.stdin.read().strip()).decode(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$CF_HOST" "$UUID"; then
+              ok=1
+              break
+            fi
+            sleep 2
+          done
+          [ "$ok" = "1" ] || { echo "FATAL: published Raw host/subscription failed content validation"; exit 1; }
+          echo "VERIFIED: Raw endpoint and base64 VMess subscription match the tested tunnel."
+          echo "### Verified tunnel: $CF_HOST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Zimnyaya storozhka (nochnoy dozor)
         env:
