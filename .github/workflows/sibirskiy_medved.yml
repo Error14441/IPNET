@@ -38,6 +38,40 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Connect runner to Proton VPN (US WireGuard)
+        env:
+          PROTON_WG_CONFIG: ${{ secrets.PROTON_WG_CONFIG }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${PROTON_WG_CONFIG:-}" ]; then
+            echo "::error::Missing PROTON_WG_CONFIG repository secret. Use a newly generated Proton WireGuard profile."
+            exit 1
+          fi
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools curl jq
+          sudo install -d -m 700 /etc/wireguard
+          printf '%s\\n' "$PROTON_WG_CONFIG" | sudo tee /etc/wireguard/wg0.conf >/dev/null
+          unset PROTON_WG_CONFIG
+          sudo chmod 600 /etc/wireguard/wg0.conf
+          ALLOWED_IPS="$(sudo awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' /etc/wireguard/wg0.conf)"
+          if ! grep -Fq '0.0.0.0/0' <<< "$ALLOWED_IPS" || ! grep -Fq '::/0' <<< "$ALLOWED_IPS"; then
+            echo "::error::Proton profile must route both IPv4 and IPv6 default traffic."
+            exit 1
+          fi
+          sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' /etc/wireguard/wg0.conf
+          sudo wg-quick up wg0
+          echo "Proton tunnel established; checking public egress..."
+          IP_JSON="$(curl --fail --silent --show-error --max-time 20 https://ipinfo.io/json)"
+          printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null
+          COUNTRY="$(printf '%s' "$IP_JSON" | jq -r '.country')"
+          if [ "$COUNTRY" != "US" ]; then
+            echo "::error::Proton tunnel egress country is $COUNTRY, expected US."
+            exit 1
+          fi
+          echo "Proton egress verified: country=$COUNTRY org=$(printf '%s' "$IP_JSON" | jq -r '.org')"
+          echo "Proton exit IP: $(printf '%s' "$IP_JSON" | jq -r '.ip')"
+
       # Keep the previous generation alive until this generation verifies
       # VMess traffic and publishes its replacement Cloudflare hostname.
 
