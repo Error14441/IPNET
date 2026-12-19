@@ -39,6 +39,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Connect runner to Proton VPN (US WireGuard)
+        timeout-minutes: 2
         env:
           PROTON_WG_CONFIG: ${{ secrets.PROTON_WG_CONFIG }}
         shell: bash
@@ -80,7 +81,7 @@ jobs:
           echo "WireGuard handshake confirmed; checking public US egress with bounded retries..."
           IP_JSON=""
           for attempt in $(seq 1 5); do
-            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 20 --retry 2 --retry-all-errors --retry-delay 2 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
+            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 12 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
               && printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null; then
               break
             fi
