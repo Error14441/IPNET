@@ -208,6 +208,18 @@ jobs:
           if [ "$_ok" != "1" ]; then
             echo "FATAL: CF LEG FAIL"; tail -20 /tmp/sb-cf.log || true; tail -20 /tmp/cf.log || true; exit 1
           fi
+          echo "--- Browser-style HTTPS latency and TTFB over full VMess/Cloudflare path ---"
+          for url in "https://www.google.com/generate_204" "https://www.cloudflare.com/cdn-cgi/trace" "https://github.com/" "https://www.wikipedia.org/"; do
+            echo "TEST $url"
+            curl -L -sS -o /dev/null --max-time 35 --socks5-hostname 127.0.0.1:1082 \
+              -w 'code=%{http_code} dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s bytes=%{size_download}\n' "$url" || echo "REQUEST FAILED"
+          done
+          echo "--- 5 MB download throughput over full path ---"
+          curl -L -sS -o /dev/null --max-time 60 --socks5-hostname 127.0.0.1:1082 \
+            -w 'code=%{http_code} total=%{time_total}s speed=%{speed_download}B/s bytes=%{size_download}\n' \
+            'https://speed.cloudflare.com/__down?bytes=5000000' || echo "DOWNLOAD TEST FAILED"
+          echo "--- HTTP protocol support ---"
+          curl -V | head -2
           pkill -f sb-sled.json 2>/dev/null || true
           echo "ALL LOOPBACK TESTS OK"
 
