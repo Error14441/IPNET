@@ -1,4 +1,4 @@
-name: IPNET full-path diagnostics
+name: IPNET full-path diagnostics (current Android subscription)
 
 on:
   workflow_dispatch:
