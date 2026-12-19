@@ -43,6 +43,10 @@ jobs:
           echo "Runner location is GitHub-hosted infrastructure; this does not represent provider VPN egress."
           echo "DNS:"
           getent ahosts "$HOST" | head -n 4
+          echo "IPv4 HTTPS:"
+          curl -4 --silent --show-error --location --max-time 15 --output /dev/null --write-out 'IPv4 HTTP=%{http_code} TOTAL=%{time_total}s\n' "https://$HOST/" || true
+          echo "IPv6 HTTPS:"
+          curl -6 --silent --show-error --location --max-time 15 --output /dev/null --write-out 'IPv6 HTTP=%{http_code} TOTAL=%{time_total}s\n' "https://$HOST/" || true
           echo "DNS A/AAAA records:"
           (dig +short A "$HOST" || true)
           (dig +short AAAA "$HOST" || true)
