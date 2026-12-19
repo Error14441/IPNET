@@ -258,21 +258,31 @@ jobs:
           [ "$published" = "1" ] || { echo "FATAL: verified tunnel could not be published"; exit 1; }
 
           echo "Published candidate endpoint: $CF_HOST"
-          RAW_HOST="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/medvezhiy_sled.txt"
-          RAW_SUB="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/main/zayachiy_sled.txt"
-          ok=0
-          for attempt in $(seq 1 10); do
-            got_host="$(curl -fsSL -H 'Cache-Control: no-cache' "${RAW_HOST}?cb=$(date +%s%N)" | tr -d ' \r\n' || true)"
-            got_sub="$(curl -fsSL -H 'Cache-Control: no-cache' "${RAW_SUB}?cb=$(date +%s%N)" || true)"
-            if [ "$got_host" = "$CF_HOST" ] && printf '%s' "$got_sub" | python3 -c 'import sys,base64,json; x=base64.b64decode(sys.stdin.read().strip()).decode(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$CF_HOST" "$UUID"; then
-              ok=1
+          API_HOST_B64="$(gh api "repos/$GITHUB_REPOSITORY/contents/medvezhiy_sled.txt?ref=main" -q .content)"
+          API_SUB_B64="$(gh api "repos/$GITHUB_REPOSITORY/contents/zayachiy_sled.txt?ref=main" -q .content)"
+          got_host="$(printf '%s' "$API_HOST_B64" | base64 -d | tr -d ' \r\n')"
+          [ "$got_host" = "$CF_HOST" ] || { echo "FATAL: GitHub Contents API host mismatch"; exit 1; }
+          printf '%s' "$API_SUB_B64" | base64 -d | python3 -c 'import sys,base64,json; x=sys.stdin.read().strip(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$CF_HOST" "$UUID"
+          echo "VERIFIED: GitHub API reports the exact tested host and a matching Base64 VMess subscription."
+          echo "### Verified tunnel: $CF_HOST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Allow Raw CDN cache to converge before retiring previous generation
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          has_predecessor=0
+          for run_id in $(gh run list --repo "$GITHUB_REPOSITORY" --workflow sibirskiy_medved.yml --status in_progress --limit 20 --json databaseId -q '.[].databaseId'); do
+            if [ "$run_id" != "$GITHUB_RUN_ID" ] && [ "$run_id" -lt "$GITHUB_RUN_ID" ] 2>/dev/null; then
+              has_predecessor=1
               break
             fi
-            sleep 2
           done
-          [ "$ok" = "1" ] || { echo "FATAL: published Raw host/subscription failed content validation"; exit 1; }
-          echo "VERIFIED: Raw endpoint and base64 VMess subscription match the tested tunnel."
-          echo "### Verified tunnel: $CF_HOST" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$has_predecessor" = "1" ]; then
+            echo "Keeping the previous Cloudflare generation alive for 310s so Raw CDN caches can expire."
+            sleep 310
+          else
+            echo "No predecessor is running; no handover grace period needed."
+          fi
 
       - name: Zimnyaya storozhka (nochnoy dozor)
         env:
