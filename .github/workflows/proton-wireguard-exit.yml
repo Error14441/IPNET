@@ -32,18 +32,20 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          CONF_DIR="$(mktemp -d /tmp/proton-wg-XXXXXX)"
-          CONF="$CONF_DIR/wg0.conf"
+          CONF="/etc/wireguard/wg0.conf"
           REPORT="$RUNNER_TEMP/proton-exit-report.json"
           cleanup() {
-            sudo wg-quick down "$CONF" >/dev/null 2>&1 || true
-            sudo rm -rf "$CONF_DIR"
+            sudo wg-quick down wg0 >/dev/null 2>&1 || true
+            sudo rm -f "$CONF"
           }
           trap cleanup EXIT
 
-          printf '%s\n' "$PROTON_WG_CONFIG" > "$CONF"
+          # Create the config as root under /etc/wireguard. A runner-owned
+          # mktemp directory is mode 700 and cannot be traversed by sudo wg-quick.
+          sudo install -d -m 700 /etc/wireguard
+          printf '%s\n' "$PROTON_WG_CONFIG" | sudo tee "$CONF" >/dev/null
           unset PROTON_WG_CONFIG
-          chmod 600 "$CONF"
+          sudo chmod 600 "$CONF"
 
           # Validate both default routes before bringing up the tunnel.
           ALLOWED_IPS="$(awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' "$CONF")"
@@ -57,7 +59,7 @@ jobs:
           sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' "$CONF"
 
           # Do not print the private WireGuard configuration or keys.
-          sudo wg-quick up "$CONF"
+          sudo wg-quick up wg0
           sleep 5
 
           sudo wg show
