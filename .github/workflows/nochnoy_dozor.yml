@@ -10,11 +10,7 @@ name: Nochnoy Dozor (storozh taygi)
 #      tail step (see sibirskiy_medved.yml). This workflow only re-arms
 #      the chain when it has fully broken.
 
-on:
-  workflow_run:
-    workflows: ["Sibirskiy Medved (dozor taygi)"]
-    types: [completed]
-  schedule:
+on:  schedule:
     - cron: '23,53 * * * *'  # backstop only
   workflow_dispatch:
 
