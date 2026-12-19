@@ -38,73 +38,115 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install WireGuard tools (outside the 60-second VPN gate)
+        timeout-minutes: 4
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v wg >/dev/null 2>&1 || ! command -v wg-quick >/dev/null 2>&1; then
+            timeout 120s sudo apt-get install -y --no-install-recommends wireguard-tools
+          fi
+          command -v wg
+          command -v wg-quick
+          command -v curl
+          command -v jq
+
       - name: Connect runner to Proton VPN (US WireGuard)
         timeout-minutes: 1
         env:
           PROTON_WG_CONFIG: ${{ secrets.PROTON_WG_CONFIG }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          CONF="/etc/wireguard/wg0.conf"
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              sudo wg-quick down wg0 >/dev/null 2>&1 || true
+            fi
+            sudo rm -f "$CONF"
+            exit "$rc"
+          }
+          trap cleanup EXIT
+
           if [ -z "${PROTON_WG_CONFIG:-}" ]; then
-            echo "::error::Missing PROTON_WG_CONFIG repository secret. Use a newly generated Proton WireGuard profile."
+            echo "::error::Missing PROTON_WG_CONFIG repository secret. Add a newly generated Proton WireGuard profile."
             exit 1
           fi
-          # Do not refresh all apt indexes here; that alone took over one minute.
-          command -v curl >/dev/null || { echo "::error::curl is missing"; exit 1; }
-          command -v jq >/dev/null || { echo "::error::jq is missing"; exit 1; }
-          if ! command -v wg >/dev/null 2>&1; then
-            timeout 15s sudo apt-get install -y --no-install-recommends wireguard-tools
-          fi
           sudo install -d -m 700 /etc/wireguard
-          printf '%s\n' "$PROTON_WG_CONFIG" | sudo tee /etc/wireguard/wg0.conf >/dev/null
+          printf '%s\\n' "$PROTON_WG_CONFIG" | sudo tee "$CONF" >/dev/null
           unset PROTON_WG_CONFIG
-          sudo chmod 600 /etc/wireguard/wg0.conf
-          ALLOWED_IPS="$(sudo awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' /etc/wireguard/wg0.conf)"
+          sudo chmod 600 "$CONF"
+          # Normalize Windows line endings and trailing whitespace without logging secrets.
+          sudo sed -i 's/\\r$//; s/[[:space:]]*$//' "$CONF"
+
+          ALLOWED_IPS="$(sudo awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' "$CONF")"
           if ! grep -Fq '0.0.0.0/0' <<< "$ALLOWED_IPS" || ! grep -Fq '::/0' <<< "$ALLOWED_IPS"; then
             echo "::error::Proton profile must route both IPv4 and IPv6 default traffic."
             exit 1
           fi
-          sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' /etc/wireguard/wg0.conf
-          timeout 10s sudo wg-quick up wg0
-          echo "Proton interface is up; waiting for a real WireGuard handshake..."
+          # Validate syntax before changing runner routes; omit resolvconf integration.
+          sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' "$CONF"
+          sudo wg-quick strip wg0 >/dev/null
+
+          echo "Starting WireGuard (hard limit 18 seconds)..."
+          if ! timeout --signal=TERM --kill-after=2s 18s sudo wg-quick up wg0; then
+            echo "::error::WireGuard interface setup failed or exceeded 18 seconds."
+            exit 1
+          fi
+
+          echo "Waiting up to 20 seconds for a real peer handshake..."
           HANDSHAKE_OK=0
-          for attempt in $(seq 1 5); do
+          for attempt in $(seq 1 10); do
             if sudo wg show wg0 latest-handshakes | awk '$2 > 0 { found=1 } END { exit !found }'; then
               HANDSHAKE_OK=1
               break
             fi
-            echo "WireGuard handshake not received yet ($attempt/15); waiting 2s..."
+            echo "No peer handshake yet ($attempt/10)."
             sleep 2
           done
           if [ "$HANDSHAKE_OK" != "1" ]; then
-            sudo wg show wg0
-            echo "::error::WireGuard interface started but no peer handshake was received within 30 seconds."
+            sudo wg show wg0 || true
+            echo "::error::No WireGuard peer handshake within 20 seconds."
             exit 1
           fi
-          sudo wg show wg0
-          echo "WireGuard handshake confirmed; checking public US egress with bounded retries..."
+
+          echo "Checking public exit through wg0 (two bounded attempts)..."
           IP_JSON=""
-          for attempt in $(seq 1 2); do
-            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 3 --max-time 8 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
+          for attempt in 1 2; do
+            if IP_JSON="$(curl --interface wg0 --fail --silent --show-error --connect-timeout 3 --max-time 7 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
               && printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null; then
               break
             fi
-            echo "Public egress probe failed ($attempt/2):"
+            echo "Tunnel-bound egress probe failed ($attempt/2):"
             cat /tmp/proton-egress-curl.err || true
             IP_JSON=""
-            sleep 1
+            [ "$attempt" -eq 1 ] && sleep 1
           done
           if [ -z "$IP_JSON" ]; then
-            echo "::error::WireGuard handshake succeeded, but public HTTPS egress could not be verified after retries."
+            echo "::error::Could not verify HTTPS egress bound to wg0."
             exit 1
           fi
+
+          EXIT_IP="$(printf '%s' "$IP_JSON" | jq -r '.ip')"
           COUNTRY="$(printf '%s' "$IP_JSON" | jq -r '.country')"
           if [ "$COUNTRY" != "US" ]; then
-            echo "::error::Proton tunnel egress country is $COUNTRY, expected US."
+            echo "::error::Proton exit country is $COUNTRY; expected US."
             exit 1
           fi
-          echo "Proton egress verified: country=$COUNTRY org=$(printf '%s' "$IP_JSON" | jq -r '.org')"
-          echo "Proton exit IP: $(printf '%s' "$IP_JSON" | jq -r '.ip')"
+          if ! ip -4 route get "$EXIT_IP" | grep -q 'dev wg0'; then
+            ip -4 route get "$EXIT_IP" || true
+            echo "::error::The observed exit IP is not routed through wg0."
+            exit 1
+          fi
+          TRANSFER="$(sudo wg show wg0 transfer)"
+          if ! awk '$2 > 0 && $3 > 0 { ok=1 } END { exit !ok }' <<< "$TRANSFER"; then
+            echo "::error::WireGuard transfer counters did not confirm bidirectional tunnel traffic."
+            exit 1
+          fi
+          echo "Proton tunnel verified: country=$COUNTRY org=$(printf '%s' "$IP_JSON" | jq -r '.org')"
+          echo "Exit IP: $EXIT_IP"
+          echo "Handshake, tunnel-bound HTTPS, route and bidirectional transfer checks passed."
 
       # Keep the previous generation alive until this generation verifies
       # VMess traffic and publishes its replacement Cloudflare hostname.
