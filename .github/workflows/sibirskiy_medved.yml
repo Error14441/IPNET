@@ -90,6 +90,27 @@ jobs:
           curl -fsS --proxy http://127.0.0.1:8080 --connect-timeout 8 --max-time 20 https://api.ipify.org || { echo "PROXY EGRESS CHECK FAILED"; cat /tmp/medved-proxy.log; exit 1; }
           echo ""
 
+      - name: Tune runner TCP/UDP buffers for tunnel throughput
+        run: |
+          set +e
+          echo "Raising Linux socket buffers for cloudflared QUIC and proxied TCP."
+          sudo sysctl -w net.core.rmem_max=16777216
+          sudo sysctl -w net.core.wmem_max=16777216
+          sudo sysctl -w net.core.rmem_default=4194304
+          sudo sysctl -w net.core.wmem_default=4194304
+          sudo sysctl -w 'net.ipv4.tcp_rmem=4096 131072 16777216'
+          sudo sysctl -w 'net.ipv4.tcp_wmem=4096 131072 16777216'
+          sudo sysctl -w net.ipv4.tcp_mtu_probing=1
+          sudo sysctl -w net.core.netdev_max_backlog=8192
+          if grep -qw bbr /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null; then
+            sudo sysctl -w net.core.default_qdisc=fq
+            sudo sysctl -w net.ipv4.tcp_congestion_control=bbr
+            echo "TCP congestion control: BBR"
+          else
+            echo "BBR unavailable; keeping the runner's supported TCP congestion control."
+          fi
+          sysctl net.core.rmem_max net.core.wmem_max net.ipv4.tcp_rmem net.ipv4.tcp_wmem net.ipv4.tcp_mtu_probing net.ipv4.tcp_congestion_control || true
+
       - name: Install cloudflared
         run: |
           curl -sL --max-time 120 "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb" -o /tmp/cfd.deb
