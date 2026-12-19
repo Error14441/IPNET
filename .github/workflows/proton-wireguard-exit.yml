@@ -32,11 +32,12 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          CONF="$(mktemp /tmp/proton-wg-XXXXXX.conf)"
+          CONF_DIR="$(mktemp -d /tmp/proton-wg-XXXXXX)"
+          CONF="$CONF_DIR/wg0.conf"
           REPORT="$RUNNER_TEMP/proton-exit-report.json"
           cleanup() {
             sudo wg-quick down "$CONF" >/dev/null 2>&1 || true
-            sudo rm -f "$CONF"
+            sudo rm -rf "$CONF_DIR"
           }
           trap cleanup EXIT
 
