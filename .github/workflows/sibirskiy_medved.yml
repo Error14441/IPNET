@@ -537,7 +537,15 @@ jobs:
             echo "successor already dispatched during the 3h55m handover tick - nothing to do"
             exit 0
           fi
-          echo "fallback: monitor loop ended without a successor - dispatching now ..."
+          _active="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sibirskiy_medved.yml --status in_progress --limit 20 --json databaseId -q 'length' 2>/dev/null || echo 0)"
+          _queued="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sibirskiy_medved.yml --status queued --limit 20 --json databaseId -q 'length' 2>/dev/null || echo 0)"
+          _waiting="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow sibirskiy_medved.yml --status waiting --limit 20 --json databaseId -q 'length' 2>/dev/null || echo 0)"
+          _total=$(( ${_active:-0} + ${_queued:-0} + ${_waiting:-0} ))
+          if [ "$_total" -gt 0 ]; then
+            echo "A replacement/backup generation is already active or queued ($_total); suppressing duplicate self-heal dispatch."
+            exit 0
+          fi
+          echo "No active generation remains - dispatching one recovery run ..."
           gh workflow run sibirskiy_medved.yml --repo "$GITHUB_REPOSITORY" --ref main \
             && echo "fallback dispatch OK" \
             || echo "fallback dispatch failed (nochnoy_dozor watchdog will retry)"
