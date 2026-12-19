@@ -282,10 +282,12 @@ jobs:
           API_HOST_B64="$(gh api "repos/$GITHUB_REPOSITORY/contents/medvezhiy_sled.txt?ref=main" -q .content)"
           API_SUB_B64="$(gh api "repos/$GITHUB_REPOSITORY/contents/zayachiy_sled.txt?ref=main" -q .content)"
           got_host="$(printf '%s' "$API_HOST_B64" | base64 -d | tr -d ' \r\n')"
-          [ "$got_host" = "$CF_HOST" ] || { echo "FATAL: GitHub Contents API host mismatch"; exit 1; }
-          printf '%s' "$API_SUB_B64" | base64 -d | python3 -c 'import sys,base64,json; x=sys.stdin.read().strip(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$CF_HOST" "$UUID"
-          echo "VERIFIED: GitHub API reports the exact tested host and a matching Base64 VMess subscription."
-          echo "### Verified tunnel: $CF_HOST" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$got_host" = "$CF_HOST" ] && printf '%s' "$API_SUB_B64" | base64 -d | python3 -c 'import sys,base64,json; x=sys.stdin.read().strip(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$CF_HOST" "$UUID"; then
+            echo "GitHub API currently exposes this tested generation."
+          else
+            echo "Another generation may have published concurrently; final ownership verification runs after handover arbitration."
+          fi
+          echo "### Candidate tunnel passed end-to-end test: $CF_HOST" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Allow Raw CDN cache to converge before retiring previous generation
         env:
@@ -421,18 +423,47 @@ jobs:
                 fi
               fi
             fi
-            # --- generational handover (first iteration only) ---
+            # --- generation arbitration: newest healthy run is authoritative ---
             if [ "$i" -eq 1 ]; then
+              _has_newer=0
               for _rid in $(gh run list --repo "$GITHUB_REPOSITORY" \
-                  --workflow sibirskiy_medved.yml --status in_progress --limit 10 \
+                  --workflow sibirskiy_medved.yml --status in_progress --limit 20 \
                   --json databaseId -q '.[].databaseId' 2>/dev/null); do
-                if [ -n "$_rid" ] && [ "$_rid" -lt "$GITHUB_RUN_ID" ] 2>/dev/null; then
-                  echo "retiring older run $_rid (our tunnel verified+published) ..."
-                  gh run cancel "$_rid" --repo "$GITHUB_REPOSITORY" || true
+                if [ -n "$_rid" ] && [ "$_rid" -gt "$GITHUB_RUN_ID" ] 2>/dev/null; then
+                  _has_newer=1
+                  echo "newer generation $_rid is active; keep this tunnel as fallback and do not publish over it"
+                  break
                 fi
               done
-              _p1 "handover" reassert
-              echo "HANDOVER: predecessors retired, own endpoint republished."
+              if [ "$_has_newer" = "0" ]; then
+                for _rid in $(gh run list --repo "$GITHUB_REPOSITORY" \
+                    --workflow sibirskiy_medved.yml --status in_progress --limit 20 \
+                    --json databaseId -q '.[].databaseId' 2>/dev/null); do
+                  if [ -n "$_rid" ] && [ "$_rid" -lt "$GITHUB_RUN_ID" ] 2>/dev/null; then
+                    echo "retiring older run $_rid (new tunnel passed end-to-end and CDN grace elapsed) ..."
+                    gh run cancel "$_rid" --repo "$GITHUB_REPOSITORY" || true
+                  fi
+                done
+                _p1 "handover" reassert
+                _verified=0
+                _uuid="$(python3 -c "import json;print(json.load(open('matryoshka_dvigatel.json'))['inbounds'][0]['users'][0]['uuid'])")"
+                for _v in 1 2 3; do
+                  _api_host_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/medvezhiy_sled.txt?ref=main" -q .content 2>/dev/null || true)"
+                  _api_sub_b64="$(gh api "repos/$GITHUB_REPOSITORY/contents/zayachiy_sled.txt?ref=main" -q .content 2>/dev/null || true)"
+                  _api_host="$(printf '%s' "$_api_host_b64" | base64 -d 2>/dev/null | tr -d ' \r\n' || true)"
+                  if [ "$_api_host" = "$OWN_HOST" ] && printf '%s' "$_api_sub_b64" | base64 -d 2>/dev/null | python3 -c 'import sys,base64,json; x=sys.stdin.read().strip(); assert x.startswith("vmess://"); o=json.loads(base64.b64decode(x[8:])); assert o["add"]==sys.argv[1] and o["id"]==sys.argv[2] and o["path"]=="/taiga"' "$OWN_HOST" "$_uuid"; then
+                    _verified=1
+                    break
+                  fi
+                  echo "Published endpoint mismatch after handover; reasserting our verified endpoint (attempt $_v/3)."
+                  _p1 "handover-verify" reassert
+                done
+                if [ "$_verified" = "1" ]; then
+                  echo "HANDOVER VERIFIED: this run owns the published host and subscription."
+                else
+                  echo "WARNING: API verification did not converge; keeping this tunnel alive and retrying in the monitor."
+                fi
+              fi
             fi
             CF_HOST="$(cat medvezhiy_sled.txt 2>/dev/null | tr -d ' \r\n')"
             # Silent healthy ticks: publish status only every 4th tick to cut log/API noise.
