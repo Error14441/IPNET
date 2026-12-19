@@ -36,3 +36,20 @@ A real tunnel observation is only available when the user independently connects
 For any manually supplied observation, use `schemas/ip-report.schema.json`. Set `measurement_context` to `user_reported_vpn_session` only when the IP was observed while the user confirms Proton VPN was connected. Set it to `github_runner` for CI observations. Do not mix these contexts or describe a runner IP as a Proton exit IP.
 
 Reports should contain only the minimum necessary network metadata. Do not add account identifiers, device identifiers, credentials, or browsing data.
+
+
+## Optional real Proton tunnel in GitHub Actions
+
+The `proton-wireguard-exit.yml` workflow can route its own GitHub Actions job through a Proton WireGuard tunnel. This is a real tunnel test, unlike the public-website preflight workflow. It does not route your phone or any other IPNET deployment through Proton.
+
+### One-time maintainer setup
+
+1. Sign in to your Proton account and open **Downloads → WireGuard configuration**.
+2. Generate a configuration using the Free-plan options and select a US server only if Proton makes one available to your Free account. Proton's configuration page documents WireGuard config generation; server availability and plan restrictions are controlled by Proton.
+3. In the IPNET GitHub repository, open **Settings → Secrets and variables → Actions → New repository secret**.
+4. Create a secret named `PROTON_WG_CONFIG` and paste the complete downloaded `.conf` file as its value. Never commit this file or print it in logs: it contains a private key.
+5. Open **Actions → Proton VPN WireGuard exit (Free plan) → Run workflow**.
+
+The workflow installs WireGuard on the GitHub-hosted runner, brings up the supplied tunnel, checks the observed public IP metadata, and fails if the observed country is not US. It removes the tunnel and temporary configuration at job exit. The report artifact is retained for one day.
+
+**Important:** This requires a valid Proton-generated WireGuard configuration that your Free account is permitted to create/use. The workflow cannot sign in to Proton, generate the config, or access your account automatically. If Proton does not offer a US config to the Free plan, this method cannot create one by itself. A successful run proves only that this GitHub runner used that Proton tunnel; it does not route the user's phone or other IPNET environments through Proton. Do not use this workflow to evade a website's access or fraud controls.
