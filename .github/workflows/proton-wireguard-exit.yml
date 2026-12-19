@@ -23,7 +23,7 @@ jobs:
       - name: Install WireGuard and tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y wireguard-tools openresolv curl jq
+          sudo apt-get install -y wireguard-tools curl jq
 
       - name: Establish Proton tunnel and verify exit
         env:
@@ -43,22 +43,27 @@ jobs:
           printf '%s\n' "$PROTON_WG_CONFIG" > "$CONF"
           unset PROTON_WG_CONFIG
           chmod 600 "$CONF"
-          if ! grep -Eq '^AllowedIPs[[:space:]]*=[[:space:]]*([^#]*0\\.0\\.0\\.0/0|[^#]*::/0)' "$CONF"; then
-            echo "::error::The Proton WireGuard profile does not route all IPv4/IPv6 traffic. Refusing to report it as a full exit tunnel."
+
+          # Validate both default routes before bringing up the tunnel.
+          ALLOWED_IPS="$(awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' "$CONF")"
+          if ! grep -Fq '0.0.0.0/0' <<< "$ALLOWED_IPS" || ! grep -Fq '::/0' <<< "$ALLOWED_IPS"; then
+            echo "::error::The Proton profile must route both IPv4 and IPv6 default traffic through the tunnel."
             exit 1
           fi
+
+          # Avoid wg-quick's resolvconf integration; the runner manages DNS.
+          # DNS requests still follow the default routes through the VPN.
+          sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' "$CONF"
 
           # Do not print the private WireGuard configuration or keys.
           sudo wg-quick up "$CONF"
           sleep 5
 
-          # Verify the tunnel interface is up before making requests.
           sudo wg show
           IP_JSON="$(curl --fail --silent --show-error --max-time 20 https://ipinfo.io/json)"
           printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null
 
           COUNTRY="$(printf '%s' "$IP_JSON" | jq -r '.country')"
-          IP="$(printf '%s' "$IP_JSON" | jq -r '.ip')"
           ORG="$(printf '%s' "$IP_JSON" | jq -r '.org')"
           if [ "$COUNTRY" != "US" ]; then
             echo "::error::Tunnel is active, but observed country is $COUNTRY, not US. Check the server selected in Proton's config."
