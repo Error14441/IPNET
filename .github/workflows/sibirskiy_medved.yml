@@ -61,9 +61,38 @@ jobs:
           fi
           sudo sed -i '/^[[:space:]]*DNS[[:space:]]*=/Id' /etc/wireguard/wg0.conf
           sudo wg-quick up wg0
-          echo "Proton tunnel established; checking public egress..."
-          IP_JSON="$(curl --fail --silent --show-error --max-time 20 https://ipinfo.io/json)"
-          printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null
+          echo "Proton interface is up; waiting for a real WireGuard handshake..."
+          HANDSHAKE_OK=0
+          for attempt in $(seq 1 15); do
+            if sudo wg show wg0 latest-handshakes | awk '$2 > 0 { found=1 } END { exit !found }'; then
+              HANDSHAKE_OK=1
+              break
+            fi
+            echo "WireGuard handshake not received yet ($attempt/15); waiting 2s..."
+            sleep 2
+          done
+          if [ "$HANDSHAKE_OK" != "1" ]; then
+            sudo wg show wg0
+            echo "::error::WireGuard interface started but no peer handshake was received within 30 seconds."
+            exit 1
+          fi
+          sudo wg show wg0
+          echo "WireGuard handshake confirmed; checking public US egress with bounded retries..."
+          IP_JSON=""
+          for attempt in $(seq 1 5); do
+            if IP_JSON="$(curl --fail --silent --show-error --connect-timeout 10 --max-time 20 --retry 2 --retry-all-errors --retry-delay 2 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
+              && printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null; then
+              break
+            fi
+            echo "Public egress probe failed ($attempt/5):"
+            cat /tmp/proton-egress-curl.err || true
+            IP_JSON=""
+            sleep 3
+          done
+          if [ -z "$IP_JSON" ]; then
+            echo "::error::WireGuard handshake succeeded, but public HTTPS egress could not be verified after retries."
+            exit 1
+          fi
           COUNTRY="$(printf '%s' "$IP_JSON" | jq -r '.country')"
           if [ "$COUNTRY" != "US" ]; then
             echo "::error::Proton tunnel egress country is $COUNTRY, expected US."
