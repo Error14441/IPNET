@@ -55,59 +55,88 @@ jobs:
           chmod +x /tmp/sing-box
           /tmp/sing-box version
 
-      - name: Benchmark current published VMess and Cloudflare route
+      - name: Benchmark the exact Android subscription URL
         env:
-          ENDPOINT_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/medvezhiy_sled.txt
+          SUBSCRIPTION_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/zayachiy_sled.txt
         run: |
-          set -u
-          HOST="$(curl -fsSL --retry 3 --max-time 20 -H 'Cache-Control: no-cache' "${ENDPOINT_URL}?cb=$(date +%s)" | tr -d ' \r\n')"
-          UUID="$(python3 -c "import json; print(json.load(open('matryoshka_dvigatel.json'))['inbounds'][0]['users'][0]['uuid'])")"
-          if [ -z "$HOST" ] || [ -z "$UUID" ]; then
-            echo "Missing current Cloudflare host or VMess UUID"; exit 1
-          fi
-          echo "Testing current published host: $HOST"
-          HOST="$HOST" UUID="$UUID" python3 - <<'PY'
-          import json, os
-          host=os.environ["HOST"]
-          uuid=os.environ["UUID"]
-          config={
-            "log":{"level":"error"},
+          set -euo pipefail
+          SUB_B64="$(curl -fsSL --retry 3 --max-time 25 -H 'Cache-Control: no-cache' "${SUBSCRIPTION_URL}?cb=$(date +%s%N)" | tr -d '\r\n')"
+          [ -n "$SUB_B64" ] || { echo "Subscription URL returned empty content"; exit 1; }
+          export SUB_B64
+          python3 - <<'PY'
+          import base64, json, os
+          from pathlib import Path
+          outer = base64.b64decode(os.environ["SUB_B64"], validate=True).decode("utf-8").strip()
+          assert outer.startswith("vmess://"), "subscription does not contain a VMess link"
+          cfg = json.loads(base64.b64decode(outer[8:], validate=True))
+          required = {"add","port","id","net","path","tls","host","aid"}
+          missing = required.difference(cfg)
+          assert not missing, f"VMess fields missing: {sorted(missing)}"
+          assert cfg["net"] == "ws" and cfg["path"] == "/taiga" and cfg["tls"] == "tls"
+          assert cfg["port"] == "443" and cfg["host"] == cfg["add"]
+          assert cfg["aid"] == "0"
+          server = cfg["add"]
+          client = {
+            "log":{"level":"info"},
             "inbounds":[{"type":"socks","tag":"diag-in","listen":"127.0.0.1","listen_port":1082}],
-            "outbounds":[{"type":"vmess","tag":"diag-out","server":host,"server_port":443,"uuid":uuid,"alter_id":0,
-              "tls":{"enabled":True,"server_name":host},
-              "transport":{"type":"ws","path":"/taiga","headers":{"Host":host}}}]
+            "outbounds":[{
+              "type":"vmess","tag":"diag-out","server":server,"server_port":443,
+              "uuid":cfg["id"],"alter_id":0,
+              "tls":{"enabled":True,"server_name":cfg["host"]},
+              "transport":{"type":"ws","path":cfg["path"],"headers":{"Host":cfg["host"]}}
+            }]
           }
-          with open("/tmp/ipnet-diag.json","w") as f: json.dump(config,f)
+          Path("/tmp/ipnet-diag.json").write_text(json.dumps(client), encoding="utf-8")
+          Path("/tmp/ipnet-host").write_text(server, encoding="utf-8")
+          print(f"Decoded Android subscription successfully: {server}:443, VMess/WS/TLS path={cfg['path']}")
           PY
+
+          HOST="$(cat /tmp/ipnet-host)"
+          /tmp/sing-box check -c /tmp/ipnet-diag.json
           /tmp/sing-box run -c /tmp/ipnet-diag.json > /tmp/ipnet-diag.log 2>&1 &
           echo $! > /tmp/ipnet-diag.pid
           sleep 3
-          if ! kill -0 "$(cat /tmp/ipnet-diag.pid)"; then
-            cat /tmp/ipnet-diag.log; exit 1
-          fi
+          kill -0 "$(cat /tmp/ipnet-diag.pid)" || { cat /tmp/ipnet-diag.log; exit 1; }
 
+          set +e
+          successes=0
+          total=0
           {
-            echo "## IPNET full-path performance diagnostics"
+            echo "## IPNET exact Android subscription diagnostics"
             echo ""
-            echo "- Published Cloudflare host: $HOST"
-            echo "- Route tested: Chrome-like HTTPS over VMess → Cloudflare WebSocket/TLS → sing-box → Python HTTP proxy → Internet"
-            echo "- Test point: GitHub Actions runner (not the user's Android handset)"
+            echo "- Subscription host: $HOST"
+            echo "- Full path: Android VMess → Cloudflare WebSocket/TLS → sing-box → Python HTTP proxy → Internet"
+            echo "- Measurement source: GitHub runner; mobile carrier path may differ."
             echo ""
-            echo "### HTTPS latency (3 requests per site)"
+            echo "### HTTPS latency, three requests per service"
             for url in "https://www.google.com/generate_204" "https://www.cloudflare.com/cdn-cgi/trace" "https://github.com/" "https://www.wikipedia.org/"; do
               echo ""
               echo "**$url**"
               for n in 1 2 3; do
+                total=$((total+1))
                 printf 'Attempt %s: ' "$n"
-                curl -L -sS -o /dev/null --connect-timeout 15 --max-time 60 --socks5-hostname 127.0.0.1:1082                   -w 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s TTFB=%{time_starttransfer}s TOTAL=%{time_total}s BYTES=%{size_download}\n'                   "$url" || echo "REQUEST FAILED (curl exit $?)"
+                curl -L -sS -o /dev/null --connect-timeout 15 --max-time 45 --socks5-hostname 127.0.0.1:1082 \
+                  -w 'HTTP=%{http_code} TLS=%{time_appconnect}s TTFB=%{time_starttransfer}s TOTAL=%{time_total}s BYTES=%{size_download}\n' "$url"
+                rc=$?
+                [ "$rc" -eq 0 ] && successes=$((successes+1)) || echo "REQUEST FAILED (curl exit $rc)"
               done
             done
             echo ""
-            echo "### 5 MB download throughput"
-            curl -L -sS -o /dev/null --connect-timeout 15 --max-time 90 --socks5-hostname 127.0.0.1:1082               -w 'HTTP=%{http_code} TOTAL=%{time_total}s SPEED=%{speed_download}B/s BYTES=%{size_download}\n'               'https://speed.cloudflare.com/__down?bytes=5000000' || echo "DOWNLOAD FAILED (curl exit $?)"
+            echo "### 5 MB download"
+            curl -L -sS -o /dev/null --connect-timeout 15 --max-time 90 --socks5-hostname 127.0.0.1:1082 \
+              -w 'HTTP=%{http_code} TOTAL=%{time_total}s SPEED=%{speed_download}B/s BYTES=%{size_download}\n' \
+              'https://speed.cloudflare.com/__down?bytes=5000000'
+            download_rc=$?
+            [ "$download_rc" -eq 0 ] || echo "DOWNLOAD FAILED (curl exit $download_rc)"
             echo ""
             echo "### sing-box client log"
-            tail -30 /tmp/ipnet-diag.log || true
+            tail -40 /tmp/ipnet-diag.log || true
           } 2>&1 | tee /tmp/ipnet-results.txt
           cat /tmp/ipnet-results.txt >> "$GITHUB_STEP_SUMMARY"
           kill "$(cat /tmp/ipnet-diag.pid)" 2>/dev/null || true
+
+          if [ "$successes" -lt 9 ] || [ "$download_rc" -ne 0 ]; then
+            echo "FAIL: only $successes/$total HTTPS probes succeeded; download exit=$download_rc"
+            exit 1
+          fi
+          echo "PASS: $successes/$total HTTPS probes and 5 MB download succeeded."
