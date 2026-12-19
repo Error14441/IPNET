@@ -345,6 +345,18 @@ jobs:
             done
             if pgrep -f sb-dozor.json >/dev/null 2>&1; then _pids="$_pids sldozor=ok"; else _pids="$_pids sldozor=DEAD"; _trouble=1; fi
             (ss -tln 2>/dev/null || netstat -tln 2>/dev/null) | grep -q ":10086" || { echo "vmess listen DEAD"; _trouble=1; }
+            # Recover the local HTTP proxy layer independently; never bypass it.
+            if ! kill -0 "$(cat /tmp/medved-proxy.pid 2>/dev/null)" 2>/dev/null; then
+              echo "Python HTTP proxy DEAD - restarting local layer ..."
+              BIND_ADDR=127.0.0.1 PORT=8080 DISABLE_AUTH=true python3 -u severnyy_medved.py > /tmp/medved-proxy.log 2>&1 &
+              echo $! > /tmp/medved-proxy.pid
+              sleep 2
+              if ! curl -fsS --proxy http://127.0.0.1:8080 --connect-timeout 5 --max-time 12 https://api.ipify.org; then
+                echo "Python HTTP proxy recovery FAILED"; _trouble=1
+              else
+                echo "Python HTTP proxy layer recovered"
+              fi
+            fi
             # Rebuild the monitor if it died or the hostname changed.
             if ! pgrep -f sb-dozor.json >/dev/null 2>&1 \
               || [ "$(cat /tmp/sldozor.ep 2>/dev/null)" != "$CF_HOST" ]; then
