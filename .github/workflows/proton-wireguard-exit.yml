@@ -1,0 +1,89 @@
+name: Proton VPN WireGuard exit (Free plan)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  proton-exit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check required secret
+        env:
+          PROTON_WG_CONFIG: ${{ secrets.PROTON_WG_CONFIG }}
+        run: |
+          if [ -z "$PROTON_WG_CONFIG" ]; then
+            echo "::error::Missing PROTON_WG_CONFIG. Add a Proton-generated WireGuard config as a GitHub Actions secret."
+            exit 1
+          fi
+
+      - name: Install WireGuard and tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y wireguard-tools curl jq
+
+      - name: Establish Proton tunnel and verify exit
+        env:
+          PROTON_WG_CONFIG: ${{ secrets.PROTON_WG_CONFIG }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          CONF="$(mktemp /tmp/proton-wg-XXXXXX.conf)"
+          REPORT="$RUNNER_TEMP/proton-exit-report.json"
+          cleanup() {
+            sudo wg-quick down "$CONF" >/dev/null 2>&1 || true
+            sudo rm -f "$CONF"
+          }
+          trap cleanup EXIT
+
+          printf '%s\n' "$PROTON_WG_CONFIG" > "$CONF"
+          unset PROTON_WG_CONFIG
+          chmod 600 "$CONF"
+
+          # Do not print the private WireGuard configuration or keys.
+          sudo wg-quick up "$CONF"
+          sleep 5
+
+          # Verify the tunnel interface is up before making requests.
+          sudo wg show
+          IP_JSON="$(curl --fail --silent --show-error --max-time 20 https://ipinfo.io/json)"
+          printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null
+
+          COUNTRY="$(printf '%s' "$IP_JSON" | jq -r '.country')"
+          IP="$(printf '%s' "$IP_JSON" | jq -r '.ip')"
+          ORG="$(printf '%s' "$IP_JSON" | jq -r '.org')"
+          if [ "$COUNTRY" != "US" ]; then
+            echo "::error::Tunnel is active, but observed country is $COUNTRY, not US. Check the server selected in Proton's config."
+            exit 1
+          fi
+
+          printf '%s' "$IP_JSON" | jq --arg timestamp "$(date -u +%FT%TZ)" '{
+            timestamp: $timestamp,
+            measurement_context: "github_runner_proton_wireguard",
+            vpn_provider: "Proton VPN",
+            vpn_connected_confirmed: true,
+            public_exit_ip: .ip,
+            country: .country,
+            asn_organization: .org,
+            city: .city,
+            region: .region,
+            note: "Observed from this GitHub Actions runner while the Proton WireGuard tunnel was active."
+          }' > "$REPORT"
+
+          echo "Proton WireGuard tunnel is active."
+          echo "Exit country: $COUNTRY"
+          echo "Exit organization/ASN: $ORG"
+          echo "Exit IP is stored in the short-lived workflow artifact; it is not printed to logs."
+
+      - name: Upload exit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proton-wireguard-exit-report
+          path: ${{ runner.temp }}/proton-exit-report.json
+          if-no-files-found: ignore
+          retention-days: 1
