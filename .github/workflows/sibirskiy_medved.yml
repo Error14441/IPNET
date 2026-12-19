@@ -1,5 +1,11 @@
 name: Sibirskiy Medved (dozor taygi)
 
+# Only one tunnel publisher may run at a time. New commits replace stale
+# generations so concurrent git pull/rebase operations cannot corrupt endpoint files.
+concurrency:
+  group: ipnet-tunnel-${{ github.ref }}
+  cancel-in-progress: true
+
 on:
   workflow_dispatch:
   push:
