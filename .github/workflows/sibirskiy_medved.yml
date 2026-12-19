@@ -51,7 +51,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y wireguard-tools curl jq
           sudo install -d -m 700 /etc/wireguard
-          printf '%s\\n' "$PROTON_WG_CONFIG" | sudo tee /etc/wireguard/wg0.conf >/dev/null
+          printf '%s\n' "$PROTON_WG_CONFIG" | sudo tee /etc/wireguard/wg0.conf >/dev/null
           unset PROTON_WG_CONFIG
           sudo chmod 600 /etc/wireguard/wg0.conf
           ALLOWED_IPS="$(sudo awk -F= '/^[[:space:]]*AllowedIPs[[:space:]]*=/ {sub(/#.*/, "", $2); print $2}' /etc/wireguard/wg0.conf)"
