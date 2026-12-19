@@ -107,19 +107,22 @@ def tochit_kogti(sock):
         pass
 
 def taezhnyy_perekhod(client, remote):
-    """Non-blocking, back-pressure-aware full-duplex TCP relay.
+    """High-throughput, bounded, full-duplex TCP relay.
 
-    Preserve kernel TCP receive/send buffer autotuning. Queue partial writes
-    instead of switching sockets to blocking mode and calling sendall().
+    Deque-of-memoryviews avoids repeatedly shifting large bytearrays on every
+    partial send. Kernel TCP autotuning is intentionally left enabled.
     """
+    from collections import deque
+
     tochit_kogti(client)
     tochit_kogti(remote)
     sockets = (client, remote)
     peer = {client: remote, remote: client}
-    queues = {client: bytearray(), remote: bytearray()}
+    queues = {client: deque(), remote: deque()}
+    queued = {client: 0, remote: 0}
     read_open = {client, remote}
     write_shutdown = set()
-    max_queue = 2 * 1024 * 1024
+    max_queue = 4 * 1024 * 1024
     idle = 0
 
     for sock in sockets:
@@ -129,14 +132,14 @@ def taezhnyy_perekhod(client, remote):
             return
 
     while True:
-        if not read_open and not queues[client] and not queues[remote]:
+        if not read_open and queued[client] == 0 and queued[remote] == 0:
             break
 
         readable = [
             src for src in read_open
-            if len(queues[peer[src]]) < max_queue
+            if queued[peer[src]] < max_queue
         ]
-        writable = [dst for dst in sockets if queues[dst]]
+        writable = [dst for dst in sockets if queued[dst] > 0]
 
         try:
             ready_r, ready_w, _ = select.select(readable, writable, [], 1.0)
@@ -152,7 +155,7 @@ def taezhnyy_perekhod(client, remote):
 
         for src in ready_r:
             dst = peer[src]
-            room = max_queue - len(queues[dst])
+            room = max_queue - queued[dst]
             if room <= 0:
                 continue
             try:
@@ -164,10 +167,11 @@ def taezhnyy_perekhod(client, remote):
                 continue
 
             if data:
-                queues[dst].extend(data)
+                queues[dst].append(memoryview(data))
+                queued[dst] += len(data)
             else:
                 read_open.discard(src)
-                if not queues[dst] and dst not in write_shutdown:
+                if queued[dst] == 0 and dst not in write_shutdown:
                     try:
                         dst.shutdown(socket.SHUT_WR)
                     except OSError:
@@ -175,21 +179,27 @@ def taezhnyy_perekhod(client, remote):
                     write_shutdown.add(dst)
 
         for dst in ready_w:
-            pending = queues[dst]
-            if not pending:
+            chunks = queues[dst]
+            if not chunks:
                 continue
+            view = chunks[0]
             try:
-                sent = dst.send(pending)
+                sent = dst.send(view)
             except (BlockingIOError, InterruptedError):
                 continue
             except OSError:
                 return
             if sent <= 0:
                 return
-            del pending[:sent]
+
+            queued[dst] -= sent
+            if sent == len(view):
+                chunks.popleft()
+            else:
+                chunks[0] = view[sent:]
 
             src = peer[dst]
-            if src not in read_open and not pending and dst not in write_shutdown:
+            if src not in read_open and queued[dst] == 0 and dst not in write_shutdown:
                 try:
                     dst.shutdown(socket.SHUT_WR)
                 except OSError:
@@ -457,11 +467,8 @@ def khozyain_taygi():
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, RAZMER_SHKURY)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, RAZMER_SHKURY)
-    except:
-        pass
+    # Keep Linux TCP receive/send autotuning enabled. Fixed 128 KiB listener
+    # buffers can cap every accepted flow on high-latency Cloudflare routes.
     try:
         sock.bind((SEVER, PRICHAL))
     except Exception as e:
