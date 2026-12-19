@@ -1,0 +1,90 @@
+name: IPNET full-path diagnostics
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/ipnet-diagnostics.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ipnet-diagnostic
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install sing-box client
+        run: |
+          set -e
+          SB_VER="1.14.2"
+          curl -fsSL --max-time 120 "https://github.com/SagerNet/sing-box/releases/download/v${SB_VER}/sing-box-${SB_VER}-linux-amd64.tar.gz" -o /tmp/sb.tgz
+          tar xzf /tmp/sb.tgz -C /tmp
+          cp /tmp/sing-box-*/sing-box /tmp/sing-box
+          chmod +x /tmp/sing-box
+          /tmp/sing-box version
+
+      - name: Benchmark current published VMess and Cloudflare route
+        env:
+          ENDPOINT_URL: https://raw.githubusercontent.com/${{ github.repository }}/main/medvezhiy_sled.txt
+        run: |
+          set -u
+          HOST="$(curl -fsSL --retry 3 --max-time 20 "$ENDPOINT_URL" | tr -d ' \r\n')"
+          UUID="$(python3 -c "import json; print(json.load(open('matryoshka_dvigatel.json'))['inbounds'][0]['users'][0]['uuid'])")"
+          if [ -z "$HOST" ] || [ -z "$UUID" ]; then
+            echo "Missing current Cloudflare host or VMess UUID"; exit 1
+          fi
+          echo "Testing current published host: $HOST"
+          HOST="$HOST" UUID="$UUID" python3 - <<'PY'
+          import json, os
+          host=os.environ["HOST"]
+          uuid=os.environ["UUID"]
+          config={
+            "log":{"level":"error"},
+            "inbounds":[{"type":"socks","tag":"diag-in","listen":"127.0.0.1","listen_port":1082}],
+            "outbounds":[{"type":"vmess","tag":"diag-out","server":host,"server_port":443,"uuid":uuid,"alter_id":0,
+              "tls":{"enabled":True,"server_name":host},
+              "transport":{"type":"ws","path":"/taiga","headers":{"Host":host}}}]
+          }
+          with open("/tmp/ipnet-diag.json","w") as f: json.dump(config,f)
+          PY
+          /tmp/sing-box run -c /tmp/ipnet-diag.json > /tmp/ipnet-diag.log 2>&1 &
+          echo $! > /tmp/ipnet-diag.pid
+          sleep 3
+          if ! kill -0 "$(cat /tmp/ipnet-diag.pid)"; then
+            cat /tmp/ipnet-diag.log; exit 1
+          fi
+
+          {
+            echo "## IPNET full-path performance diagnostics"
+            echo ""
+            echo "- Published Cloudflare host: `$HOST`"
+            echo "- Route tested: Chrome-like HTTPS over VMess → Cloudflare WebSocket/TLS → sing-box → Python HTTP proxy → Internet"
+            echo "- Test point: GitHub Actions runner (not the user's Android handset)"
+            echo ""
+            echo "### HTTPS latency (3 requests per site)"
+            for url in "https://www.google.com/generate_204" "https://www.cloudflare.com/cdn-cgi/trace" "https://github.com/" "https://www.wikipedia.org/"; do
+              echo ""
+              echo "**$url**"
+              for n in 1 2 3; do
+                printf 'Attempt %s: ' "$n"
+                curl -L -sS -o /dev/null --connect-timeout 15 --max-time 60 --socks5-hostname 127.0.0.1:1082                   -w 'HTTP=%{http_code} DNS=%{time_namelookup}s TCP=%{time_connect}s TLS=%{time_appconnect}s TTFB=%{time_starttransfer}s TOTAL=%{time_total}s BYTES=%{size_download}\n'                   "$url" || echo "REQUEST FAILED (curl exit $?)"
+              done
+            done
+            echo ""
+            echo "### 5 MB download throughput"
+            curl -L -sS -o /dev/null --connect-timeout 15 --max-time 90 --socks5-hostname 127.0.0.1:1082               -w 'HTTP=%{http_code} TOTAL=%{time_total}s SPEED=%{speed_download}B/s BYTES=%{size_download}\n'               'https://speed.cloudflare.com/__down?bytes=5000000' || echo "DOWNLOAD FAILED (curl exit $?)"
+            echo ""
+            echo "### sing-box client log"
+            tail -30 /tmp/ipnet-diag.log || true
+          } 2>&1 | tee /tmp/ipnet-results.txt
+          cat /tmp/ipnet-results.txt >> "$GITHUB_STEP_SUMMARY"
+          kill "$(cat /tmp/ipnet-diag.pid)" 2>/dev/null || true
