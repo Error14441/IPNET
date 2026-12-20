@@ -145,6 +145,8 @@ jobs:
             echo "::error::Proton exit country is $COUNTRY; expected US."
             exit 1
           fi
+          # Share the verified Proton address with later steps without exposing VPN credentials.
+          echo "PROTON_EXIT_IP=$EXIT_IP" >> "$GITHUB_ENV"
           if ! ip -4 route get "$EXIT_IP" | grep -q 'dev wg0'; then
             ip -4 route get "$EXIT_IP" || true
             echo "::error::The observed exit IP is not routed through wg0."
@@ -168,20 +170,37 @@ jobs:
           echo "Preserving the full chain: VMess -> Cloudflare -> sing-box -> local Python HTTP proxy -> internet."
 
       - name: Start and verify Python HTTP proxy layer
+        timeout-minutes: 1
+        shell: bash
         run: |
+          set -Eeuo pipefail
+          test -n "${PROTON_EXIT_IP:-}" || { echo "::error::Verified Proton exit IP was not passed from the WireGuard gate."; exit 1; }
           test -s severnyy_medved.py || { echo "FATAL: severnyy_medved.py missing"; exit 1; }
           BIND_ADDR=127.0.0.1 PORT=8080 DISABLE_AUTH=true python3 -u severnyy_medved.py > /tmp/medved-proxy.log 2>&1 &
           echo $! > /tmp/medved-proxy.pid
-          for n in $(seq 1 15); do
-            if curl -fsS --max-time 4 http://127.0.0.1:8080/health >/tmp/proxy-health.txt 2>/dev/null; then
-              echo "Python proxy health endpoint OK"; break
+          PROXY_HEALTHY=0
+          for n in $(seq 1 10); do
+            if curl -fsS --connect-timeout 1 --max-time 2 http://127.0.0.1:8080/health >/tmp/proxy-health.txt 2>/dev/null; then
+              echo "Python proxy health endpoint OK"; PROXY_HEALTHY=1; break
             fi
             sleep 1
           done
+          if [ "$PROXY_HEALTHY" != "1" ]; then
+            echo "::error::Python HTTP proxy health check failed within 30 seconds."
+            cat /tmp/medved-proxy.log || true
+            exit 1
+          fi
           kill -0 "$(cat /tmp/medved-proxy.pid)" || { cat /tmp/medved-proxy.log; exit 1; }
-          echo "--- HTTP CONNECT proxy egress test ---"
-          curl -fsS --proxy http://127.0.0.1:8080 --connect-timeout 8 --max-time 20 https://api.ipify.org
-          echo ""
+          echo "--- HTTP CONNECT proxy egress must equal the verified Proton exit ---"
+          PROXY_EXIT_IP="$(curl -4fsS --proxy http://127.0.0.1:8080 --connect-timeout 3 --max-time 8 https://api.ipify.org | tr -d '[:space:]')"
+          echo "Proton WireGuard exit: $PROTON_EXIT_IP"
+          echo "Python proxy exit:      $PROXY_EXIT_IP"
+          if [ "$PROXY_EXIT_IP" != "$PROTON_EXIT_IP" ]; then
+            echo "::error::Proxy egress does not match the verified Proton WireGuard exit; refusing to publish."
+            exit 1
+          fi
+          echo "PASS: Python HTTP proxy egress matches Proton WireGuard."
+
 
       - name: Start sing-box (VMess + WebSocket, the ONLY public leg)
         run: |
