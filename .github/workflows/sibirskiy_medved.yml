@@ -125,7 +125,7 @@ jobs:
           echo "Checking public exit through wg0 (two bounded attempts)..."
           IP_JSON=""
           for attempt in 1 2; do
-            if IP_JSON="$(curl --interface wg0 --fail --silent --show-error --connect-timeout 3 --max-time 7 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
+            if IP_JSON="$(curl -4 --interface wg0 --fail --silent --show-error --connect-timeout 3 --max-time 7 https://ipinfo.io/json 2>/tmp/proton-egress-curl.err)" \
               && printf '%s' "$IP_JSON" | jq -e '.ip and .country and .org' >/dev/null; then
               break
             fi
